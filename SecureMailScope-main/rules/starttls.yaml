@@ -1,0 +1,232 @@
+pack: starttls
+version: "2026.01.0"
+effective_date: "2026-01-01"
+description: >
+  Opportunistic-encryption policy for SMTP STARTTLS (RFC 3207), IMAP STARTTLS
+  and POP3 STLS (RFC 2595), against the RFC 8314 position that cleartext mail
+  submission and access are obsolete.
+
+rules:
+  - id: STARTTLS-OFFERED-NOT-USED
+    title: STARTTLS advertised but never used
+    description: >
+      The server advertised an upgrade and the client ignored it, completing
+      the whole session in cleartext. Everything exchanged - envelope
+      addresses, headers, and any credentials - was readable on the wire.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: starttls
+    match:
+      all:
+        - {field: session.starttls_state, op: equals, value: "offered_not_used"}
+    evidence:
+      required_fields: [session.starttls_state]
+      fields: [session.protocol, session.starttls_offered, session.starttls_requested,
+               session.encryption_state, session.capabilities, session.server_port,
+               session.cleartext_transaction_observed]
+    standards: ["RFC 3207 §4", "RFC 8314 §3", "RFC 2595 §2"]
+    remediation: >
+      Configure the client to require TLS before proceeding. On the server,
+      reject cleartext transactions on submission ports so a non-upgrading
+      client fails loudly instead of leaking.
+    tags: [cleartext, opportunistic]
+
+  - id: STARTTLS-NOT-OFFERED
+    title: No encryption upgrade offered by the server
+    description: >
+      The server never advertised STARTTLS/STLS, so no upgrade path exists on
+      this port. RFC 8314 considers cleartext mail submission and access
+      obsolete.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: starttls
+    match:
+      all:
+        - {field: session.starttls_state, op: equals, value: "not_offered"}
+        - {field: session.encryption_state, op: equals, value: "cleartext"}
+        - {field: session.protocol, op: in, value: ["smtp", "imap", "pop3"]}
+    evidence:
+      required_fields: [session.starttls_state]
+      fields: [session.protocol, session.server_port, session.capabilities,
+               session.encryption_state, session.server_ip]
+    standards: ["RFC 8314 §3", "RFC 3207", "RFC 2595"]
+    remediation: >
+      Enable TLS on the mail service and advertise STARTTLS/STLS, or move
+      clients to the implicit-TLS ports (465 submissions, 993 imaps, 995 pop3s).
+    tags: [cleartext]
+
+  - id: STARTTLS-REJECTED
+    title: Encryption upgrade requested and refused
+    description: >
+      The client asked to upgrade and the server declined. The conversation
+      continued unencrypted. A persistent refusal is a misconfiguration; an
+      intermittent one can also indicate interference on the path.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: starttls
+    match:
+      all:
+        - {field: session.starttls_state, op: equals, value: "requested_rejected"}
+    evidence:
+      required_fields: [session.starttls_state]
+      fields: [session.protocol, session.indicators.starttls_rejection_code,
+               session.encryption_state, session.starttls_offered,
+               session.cleartext_auth_observed]
+    standards: ["RFC 3207 §4", "RFC 2595 §3"]
+    remediation: >
+      Check the server TLS configuration and certificate readability by the
+      service account. Clients should abort rather than continue in cleartext
+      when a requested upgrade fails.
+    tags: [cleartext, downgrade]
+
+  - id: STARTTLS-CAPABILITY-STRIPPED
+    title: Capability list shows STARTTLS-stripping signature
+    description: >
+      The capability response contains tokens blanked to 'X' padding. This is
+      the classic signature of an on-path device removing the upgrade
+      advertisement while preserving the response length, and it is a strong
+      indicator of deliberate interference rather than misconfiguration.
+    severity: critical
+    confidence: medium
+    status: suspicious
+    category: starttls
+    match:
+      all:
+        - {field: session.indicators.starttls_capability_blanked, op: exists}
+    evidence:
+      required_fields: [session.capabilities]
+      fields: [session.indicators.starttls_capability_blanked, session.capabilities,
+               session.protocol, session.server_ip, session.server_port,
+               session.cleartext_auth_observed]
+    standards: ["RFC 3207 §6", "RFC 7435 §3"]
+    remediation: >
+      Compare this capability response against one taken from a different
+      network path to the same server. If they differ, the intervening path is
+      modifying the session; escalate as a network-integrity incident and move
+      the affected clients to implicit TLS on 465/993/995.
+    tags: [downgrade, stripping, mitm]
+
+  - id: STARTTLS-UNADVERTISED-REQUEST
+    title: Upgrade requested although never advertised
+    description: >
+      The client issued STARTTLS/STLS without the server having advertised it.
+      This can mean the client is hard-configured for TLS, or that the
+      advertisement was removed in transit.
+    severity: medium
+    confidence: low
+    status: suspicious
+    category: starttls
+    match:
+      all:
+        - {field: session.indicators.starttls_requested_unadvertised, op: is_true}
+    evidence:
+      required_fields: [session.starttls_requested]
+      fields: [session.indicators.starttls_requested_unadvertised,
+               session.capabilities, session.starttls_accepted, session.protocol]
+    standards: ["RFC 3207 §4", "RFC 2595 §3"]
+    remediation: >
+      Confirm whether the client is configured to require TLS unconditionally.
+      If not, capture the same exchange from another vantage point to check
+      whether the advertisement is being stripped.
+    tags: [downgrade, incomplete_evidence]
+
+  - id: STARTTLS-TLS-WITHOUT-NEGOTIATION
+    title: TLS records observed without a valid upgrade transition
+    description: >
+      TLS record headers appear in a session that never completed a valid
+      STARTTLS/STLS exchange. Either part of the negotiation was not captured
+      or the state transition is genuinely inconsistent.
+    severity: medium
+    confidence: low
+    status: suspicious
+    category: starttls
+    match:
+      any:
+        - {field: session.starttls_state, op: equals, value: "tls_without_negotiation"}
+        - {field: session.indicators.tls_before_upgrade_point, op: exists}
+    evidence:
+      required_fields: [session.starttls_state]
+      fields: [session.starttls_state, session.encryption_state,
+               session.indicators.tls_before_upgrade_point, session.gap_count,
+               session.complete_handshake]
+    standards: ["RFC 3207 §4", "RFC 2595 §3"]
+    remediation: >
+      Re-capture with a full-packet snap length and no capture filter to rule
+      out a capture artefact before treating this as an integrity issue.
+    tags: [inconclusive, incomplete_evidence]
+
+  - id: STARTTLS-UPGRADE-CLAIMED-NO-TLS
+    title: Upgrade accepted but no TLS handshake followed
+    description: >
+      The server returned a success response to the upgrade command, but no
+      TLS record was observed afterwards. Typically the capture ends there, or
+      the TLS handshake failed before any record was sent.
+    severity: medium
+    confidence: low
+    status: suspicious
+    category: starttls
+    match:
+      all:
+        - {field: session.starttls_state, op: equals, value: "upgrade_claimed_no_tls"}
+    evidence:
+      required_fields: [session.starttls_state]
+      fields: [session.starttls_state, session.termination, session.packet_count,
+               session.gap_count]
+    standards: ["RFC 3207 §4"]
+    remediation: >
+      Extend the capture window past the upgrade and confirm the handshake
+      completes.
+    tags: [inconclusive, incomplete_evidence]
+
+  - id: STARTTLS-CLEARTEXT-TRANSACTION
+    title: Mail transaction performed without encryption
+    description: >
+      Envelope or mailbox commands were issued on an unencrypted channel.
+      Sender and recipient addresses, mailbox names and message metadata were
+      exposed to anyone on the path.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: starttls
+    match:
+      all:
+        - {field: session.cleartext_transaction_observed, op: is_true}
+        - {field: session.encryption_state, op: in,
+           value: ["cleartext", "starttls_failed_cleartext"]}
+    evidence:
+      required_fields: [session.encryption_state]
+      fields: [session.protocol, session.encryption_state,
+               session.cleartext_transaction_observed, session.server_port]
+    standards: ["RFC 8314 §3"]
+    remediation: >
+      Require TLS before the transaction phase; on Postfix set
+      `smtpd_tls_security_level = encrypt` on the submission service.
+    tags: [cleartext, metadata_exposure]
+
+  - id: STARTTLS-IMPLICIT-TLS-EXPECTED
+    title: Cleartext session on a port where TLS is expected
+    description: >
+      A submission or implicit-TLS port carried an unencrypted session. Ports
+      465, 993 and 995 must be TLS from the first byte; port 587 must upgrade
+      before authentication.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: starttls
+    match:
+      all:
+        - {field: session.server_port, op: in, value: [465, 587, 993, 995]}
+        - {field: session.encryption_state, op: in,
+           value: ["cleartext", "starttls_failed_cleartext"]}
+    evidence:
+      required_fields: [session.encryption_state]
+      fields: [session.server_port, session.encryption_state, session.starttls_state,
+               session.protocol]
+    standards: ["RFC 8314 §3.3", "RFC 8314 §5"]
+    remediation: >
+      Enforce TLS on these ports and reject any session that has not upgraded
+      before AUTH.
+    tags: [cleartext, policy]

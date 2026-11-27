@@ -1,0 +1,33 @@
+
+version: "2026.01.0"
+effective_date: "2026-01-01"
+name: "SecureMailScope baseline email cryptography policy"
+
+standards_baseline:
+  - "RFC 8996 (March 2021) - Deprecating TLS 1.0 and TLS 1.1"
+  - "RFC 7568 (June 2015) - Deprecating Secure Sockets Layer Version 3.0"
+  - "RFC 6176 (March 2011) - Prohibiting Secure Sockets Layer (SSL) Version 2.0"
+  - "RFC 7465 (February 2015) - Prohibiting RC4 Cipher Suites"
+  - "RFC 3207 (February 2002) - SMTP Service Extension for Secure SMTP over TLS"
+  - "RFC 2595 (June 1999) - Using TLS with IMAP, POP3 and ACAP"
+  - "RFC 8314 (January 2018) - Cleartext Considered Obsolete: Use of TLS for Email"
+  - "RFC 5280 (May 2008) - Internet X.509 PKI Certificate and CRL Profile"
+  - "RFC 6125 (March 2011) - Representation and Verification of Service Identity"
+  - "NIST SP 800-52 Rev. 2 (August 2019) - Guidelines for TLS Implementations"
+  - "NIST SP 800-131A Rev. 2 (March 2019) - Transitioning Cryptographic Algorithms"
+
+notes:
+  - "Severity reflects exposure of email credentials and message confidentiality on a
+     passively observed link; it is not a CVSS score."
+  - "Confidence reflects how directly the capture evidences the condition, not how
+     serious it is."
+  - "Rules whose required evidence is not observable are reported as skipped rather
+     than as passing."
+
+packs:
+  - tls_versions.yaml
+  - cipher_suites.yaml
+  - certificates.yaml
+  - starttls.yaml
+  - authentication.yaml
+  - negotiation.yaml

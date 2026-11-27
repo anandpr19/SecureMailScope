@@ -1,0 +1,252 @@
+pack: cipher_suites
+version: "2026.01.0"
+effective_date: "2026-01-01"
+description: >
+  Cipher-suite policy covering obsolete primitives, anonymous key exchange,
+  export-grade cryptography and forward secrecy. Baselines: RFC 7465 (RC4),
+  RFC 8996, NIST SP 800-52 Rev. 2 Appendix A and NIST SP 800-131A Rev. 2.
+
+rules:
+  - id: CIPHER-NULL-ENCRYPTION
+    title: NULL encryption cipher suite negotiated
+    description: >
+      The negotiated suite performs no encryption at all. The TLS session
+      provides authentication and integrity only; message content and
+      credentials travel in the clear despite the handshake succeeding.
+    severity: critical
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.cipher_null_encryption, op: is_true}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.negotiated_cipher_id,
+               tls.encryption_algorithm, tls.negotiated_version]
+    standards: ["NIST SP 800-52 Rev. 2 Appendix A", "RFC 5246 Appendix A.5"]
+    remediation: >
+      Remove eNULL/aNULL suites from the server cipher list. In OpenSSL syntax
+      append `!eNULL:!aNULL` to the cipher string.
+    tags: [no_confidentiality]
+
+  - id: CIPHER-ANONYMOUS-KEY-EXCHANGE
+    title: Anonymous key exchange negotiated
+    description: >
+      An anonymous (aNULL) suite was negotiated, so the server presented no
+      certificate and its identity was never authenticated. The session is
+      fully exposed to an active machine-in-the-middle.
+    severity: critical
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.cipher_anonymous, op: is_true}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.authentication, tls.key_exchange,
+               tls.certificate_visibility]
+    standards: ["NIST SP 800-52 Rev. 2 §3.3.1", "RFC 5246 Appendix F.1.1.1"]
+    remediation: >
+      Disable all anonymous suites (`!aNULL`) and require a server certificate
+      issued by a CA the clients trust.
+    tags: [no_authentication, mitm]
+
+  - id: CIPHER-EXPORT-GRADE
+    title: Export-grade cipher suite negotiated
+    description: >
+      Export-grade suites deliberately cap key strength at 40 or 56 bits to
+      satisfy 1990s export controls. They are breakable with commodity hardware
+      and enable the FREAK and Logjam downgrade attacks.
+    severity: critical
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.cipher_export_grade, op: is_true}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.encryption_algorithm]
+    standards: ["NIST SP 800-131A Rev. 2", "CVE-2015-0204 (FREAK)",
+                "CVE-2015-4000 (Logjam)"]
+    remediation: >
+      Remove all EXPORT suites (`!EXPORT:!EXP`) from the cipher configuration.
+    tags: [broken_crypto, downgrade]
+
+  - id: CIPHER-RC4
+    title: RC4 cipher suite negotiated
+    description: >
+      RC4 is prohibited in TLS by RFC 7465. Its keystream has statistical biases
+      that allow plaintext recovery from repeated encryptions of the same
+      secret, which is exactly the pattern of an authenticating mail client.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.cipher_family, op: equals, value: "RC4"}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.encryption_algorithm, tls.mac_algorithm]
+    standards: ["RFC 7465", "NIST SP 800-52 Rev. 2 Appendix A"]
+    remediation: >
+      Remove RC4 from the cipher list (`!RC4`) and prefer AES-GCM or
+      ChaCha20-Poly1305.
+    tags: [broken_crypto]
+
+  - id: CIPHER-3DES-OR-DES
+    title: DES or Triple-DES cipher suite negotiated
+    description: >
+      64-bit block ciphers are vulnerable to the Sweet32 birthday attack over
+      long-lived connections; IMAP IDLE sessions are exactly that. Single DES
+      is trivially brute-forced. NIST SP 800-131A Rev. 2 disallows both.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      any:
+        - {field: tls.cipher_family, op: equals, value: "3DES"}
+        - {field: tls.cipher_family, op: equals, value: "DES"}
+        - {field: tls.cipher_family, op: equals, value: "DES40"}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.encryption_algorithm]
+    standards: ["NIST SP 800-131A Rev. 2 §3", "CVE-2016-2183 (Sweet32)"]
+    remediation: >
+      Remove 3DES and DES (`!3DES:!DES`) and use AES-128-GCM or better.
+    tags: [broken_crypto, sweet32]
+
+  - id: CIPHER-OBSOLETE-PRIMITIVE
+    title: Obsolete symmetric cipher negotiated (IDEA / RC2 / SEED)
+    description: >
+      The negotiated suite uses a symmetric cipher that is no longer part of
+      any current TLS recommendation and receives no cryptanalytic scrutiny.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      any:
+        - {field: tls.cipher_family, op: equals, value: "IDEA"}
+        - {field: tls.cipher_family, op: equals, value: "RC2"}
+        - {field: tls.cipher_family, op: equals, value: "SEED"}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.encryption_algorithm]
+    standards: ["NIST SP 800-52 Rev. 2 Appendix A"]
+    remediation: >
+      Restrict the cipher list to the AES-GCM and ChaCha20-Poly1305 suites in
+      NIST SP 800-52 Rev. 2 Appendix A.
+    tags: [obsolete]
+
+  - id: CIPHER-NO-FORWARD-SECRECY
+    title: Negotiated suite provides no forward secrecy
+    description: >
+      Static RSA or static (EC)DH key exchange was negotiated. Anyone who later
+      obtains the server private key can decrypt every previously recorded
+      session, including any credentials carried in it.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.forward_secrecy, op: equals, value: "no"}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.key_exchange, tls.forward_secrecy,
+               tls.negotiated_version]
+    standards: ["NIST SP 800-52 Rev. 2 §3.3.1", "RFC 7525 §4.1"]
+    remediation: >
+      Prefer ECDHE (or DHE with a ≥2048-bit group) suites, and order the server
+      cipher list so an ephemeral key exchange is always chosen first.
+    tags: [forward_secrecy]
+
+  - id: CIPHER-WEAK-MAC
+    title: Negotiated suite uses a weak MAC construction
+    description: >
+      The suite authenticates records with HMAC-MD5 or HMAC-SHA-1 in a
+      MAC-then-encrypt CBC construction rather than an AEAD mode, leaving it
+      exposed to padding-oracle and MAC-collision research.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.cipher_weak_mac, op: is_true}
+        - {field: tls.cipher_aead, op: is_false}
+    evidence:
+      required_fields: [tls.negotiated_cipher_suite]
+      required_availability:
+        tls.negotiated_cipher_suite: [observable]
+      fields: [tls.negotiated_cipher_suite, tls.mac_algorithm, tls.cipher_aead]
+    standards: ["NIST SP 800-52 Rev. 2 Appendix A", "RFC 7525 §4.2"]
+    remediation: >
+      Prefer AEAD suites (AES-GCM, AES-CCM, ChaCha20-Poly1305) which bind
+      encryption and authentication together.
+    tags: [mac]
+
+  - id: CIPHER-WEAK-OFFERED
+    title: Client offered obsolete cipher suites
+    description: >
+      The ClientHello advertised suites using RC4, DES/3DES, export-grade
+      cryptography, NULL encryption or anonymous key exchange. Offering them
+      lets a downgrade-capable attacker steer the negotiation toward the
+      weakest mutually supported option.
+    severity: low
+    confidence: high
+    status: informational
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.offered_weak_ciphers, op: length_gte, value: 1}
+    evidence:
+      required_fields: [tls.offered_cipher_names]
+      fields: [tls.offered_weak_ciphers, tls.offered_export_ciphers,
+               tls.offered_anonymous_ciphers, tls.offered_null_ciphers,
+               tls.offered_cipher_count, tls.negotiated_cipher_suite]
+    standards: ["RFC 7525 §4.2", "NIST SP 800-52 Rev. 2 Appendix A"]
+    remediation: >
+      Narrow the client cipher list to the recommended AEAD suites so weak
+      options are never advertised.
+    tags: [hygiene, downgrade]
+
+  - id: CIPHER-COMPRESSION-ENABLED
+    title: TLS record compression negotiated
+    description: >
+      TLS-level compression was negotiated. Compression of attacker-influenced
+      plaintext alongside secrets enables the CRIME class of attacks.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: cipher_suite
+    match:
+      all:
+        - {field: tls.compression_enabled, op: is_true}
+        - {field: tls.server_hello_seen, op: is_true}
+    evidence:
+      required_fields: [tls.compression_methods]
+      fields: [tls.compression_methods, tls.negotiated_version]
+    standards: ["RFC 7525 §3.3", "CVE-2012-4929 (CRIME)"]
+    remediation: >
+      Disable TLS compression on the server; it is removed entirely in TLS 1.3.
+    tags: [crime]

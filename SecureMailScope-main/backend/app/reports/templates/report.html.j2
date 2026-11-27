@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecureMailScope forensic report - {{ report.capture.original_filename }}</title>
+<style>
+  :root {
+    --bg:#ffffff; --fg:#16181d; --muted:#5b6270; --line:#dfe3ea; --panel:#f6f8fb;
+    --critical:#8b1a1a; --high:#b34700; --medium:#8a6d00; --low:#1d4e89; --info:#4a5160;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:2rem 1.25rem 4rem; background:var(--bg); color:var(--fg);
+         font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  main { max-width:1100px; margin:0 auto; }
+  h1 { font-size:1.6rem; margin:0 0 .25rem; }
+  h2 { font-size:1.15rem; margin:2.25rem 0 .75rem; padding-bottom:.35rem;
+       border-bottom:2px solid var(--line); }
+  h3 { font-size:1rem; margin:1.5rem 0 .5rem; }
+  p, li { margin:.4rem 0; }
+  .sub { color:var(--muted); margin:0 0 1.5rem; }
+  .grid { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:.75rem .9rem; }
+  .card .label { color:var(--muted); font-size:.75rem; text-transform:uppercase;
+                 letter-spacing:.04em; }
+  .card .value { font-size:1.35rem; font-weight:600; margin-top:.15rem; }
+  table { width:100%; border-collapse:collapse; margin:.5rem 0 1rem; font-size:13px; }
+  th, td { text-align:left; padding:.45rem .55rem; border-bottom:1px solid var(--line);
+           vertical-align:top; }
+  th { background:var(--panel); font-weight:600; white-space:nowrap; }
+  .scroll { overflow-x:auto; }
+  code, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px;
+                word-break:break-all; }
+  .sev { display:inline-block; padding:.05rem .45rem; border-radius:4px; font-size:11px;
+         font-weight:700; text-transform:uppercase; color:#fff; letter-spacing:.03em; }
+  .sev-critical{background:var(--critical);} .sev-high{background:var(--high);}
+  .sev-medium{background:var(--medium);} .sev-low{background:var(--low);}
+  .sev-info{background:var(--info);}
+  .tag { display:inline-block; border:1px solid var(--line); background:var(--panel);
+         border-radius:999px; padding:.05rem .5rem; font-size:11px; margin:0 .25rem .25rem 0; }
+  .finding { border:1px solid var(--line); border-left:4px solid var(--info); border-radius:6px;
+             padding:.75rem .9rem; margin:.6rem 0; }
+  .finding.critical{border-left-color:var(--critical);} .finding.high{border-left-color:var(--high);}
+  .finding.medium{border-left-color:var(--medium);} .finding.low{border-left-color:var(--low);}
+  .finding h4 { margin:0 0 .3rem; font-size:.95rem; }
+  .meta { color:var(--muted); font-size:12px; }
+  .note { background:#fff8e6; border:1px solid #f0dca8; border-radius:6px; padding:.7rem .9rem; }
+  ul { padding-left:1.15rem; margin:.35rem 0; }
+  @media print { body { padding:0; } .card { break-inside:avoid; } .finding { break-inside:avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>SecureMailScope forensic report</h1>
+  <p class="sub">
+    Capture <strong>{{ report.capture.original_filename }}</strong> ·
+    generated {{ report.generated_at }}
+    {% if report.case.case_reference %} · case {{ report.case.case_reference }}{% endif %}
+  </p>
+
+  <h2>1. Case and capture metadata</h2>
+  <div class="scroll"><table>
+    <tr><th>Capture id</th><td class="mono">{{ report.capture.id }}</td></tr>
+    <tr><th>Original filename</th><td>{{ report.capture.original_filename }}</td></tr>
+    <tr><th>SHA-256</th><td class="mono">{{ report.capture.sha256 }}</td></tr>
+    <tr><th>Size</th><td>{{ "{:,}".format(report.capture.size_bytes) }} bytes</td></tr>
+    <tr><th>Format / link type</th>
+        <td>{{ report.capture.file_format }} / {{ report.capture.link_type }}</td></tr>
+    <tr><th>Packets</th><td>{{ report.capture.packet_count }}
+        {% if report.capture.truncated %} (file truncated){% endif %}</td></tr>
+    <tr><th>Capture window</th>
+        <td>{{ report.capture.capture_started_at }} → {{ report.capture.capture_ended_at }}</td></tr>
+    <tr><th>Uploaded</th><td>{{ report.capture.uploaded_at }}</td></tr>
+    <tr><th>Retention expires</th><td>{{ report.capture.retention_expires_at }}</td></tr>
+    {% if report.case.notes %}<tr><th>Notes</th><td>{{ report.case.notes }}</td></tr>{% endif %}
+  </table></div>
+
+  <h2>2. Executive summary</h2>
+  <p>{{ report.executive_summary.headline }}</p>
+  <div class="grid">
+    <div class="card"><div class="label">Posture score</div>
+      <div class="value">{{ report.executive_summary.posture_score }}/100</div></div>
+    <div class="card"><div class="label">Risk</div>
+      <div class="value">{{ report.executive_summary.risk_classification }}</div></div>
+    <div class="card"><div class="label">Sessions</div>
+      <div class="value">{{ report.executive_summary.sessions_analyzed }}</div></div>
+    <div class="card"><div class="label">Cleartext sessions</div>
+      <div class="value">{{ report.executive_summary.sessions_cleartext }}</div></div>
+    <div class="card"><div class="label">Credential exposure</div>
+      <div class="value">{{ report.executive_summary.sessions_with_credential_exposure }}</div></div>
+    <div class="card"><div class="label">Findings</div>
+      <div class="value">{{ report.executive_summary.findings_total }}</div></div>
+    <div class="card"><div class="label">Confirmed critical/high</div>
+      <div class="value">{{ report.executive_summary.findings_critical_or_high }}</div></div>
+    <div class="card"><div class="label">Distinct rules fired</div>
+      <div class="value">{{ report.executive_summary.distinct_rules_triggered }}</div></div>
+  </div>
+
+  <h2>3. Posture score and how it was calculated</h2>
+  <p class="meta">
+    Model {{ report.scoring.model_version }} · base {{ report.scoring.base_score }} ·
+    total deduction {{ report.scoring.total_penalty }}
+    {% if report.scoring.penalty_capped %} (capped){% endif %}.
+    The score is produced entirely by the deterministic rule engine. The anomaly
+    detector never contributes to it.
+  </p>
+  <div class="scroll"><table>
+    <thead><tr><th>Rule</th><th>Severity</th><th>Confidence</th><th>Status</th>
+      <th>Sessions</th><th>Base</th><th>Multipliers</th><th>Deduction</th></tr></thead>
+    <tbody>
+    {% for c in report.scoring.contributions %}
+      <tr>
+        <td><code>{{ c.rule_id }}</code><br><span class="meta">{{ c.title }}</span></td>
+        <td><span class="sev sev-{{ c.severity }}">{{ c.severity }}</span></td>
+        <td>{{ c.confidence }}</td><td>{{ c.status }}</td>
+        <td>{{ c.sessions_affected }}</td><td>{{ c.base_weight }}</td>
+        <td class="meta">conf ×{{ c.confidence_multiplier }} · status ×{{ c.status_multiplier }}
+            · repeat ×{{ c.repetition_multiplier }}</td>
+        <td><strong>{{ c.penalty }}</strong></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8">No rules fired against this capture.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+
+  <h2>4. Protocol and TLS inventory</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Dimension</th><th>Observed values</th></tr></thead>
+    <tbody>
+    {% for label, key in [("Protocol","protocols"), ("Encryption state","encryption_states"),
+                          ("STARTTLS state","starttls_states"), ("TLS version","tls_versions"),
+                          ("Cipher suite","cipher_suites"),
+                          ("Certificate visibility","certificate_visibility"),
+                          ("Certificate chain status","certificate_chain_status"),
+                          ("Server endpoint","server_endpoints")] %}
+      <tr><th>{{ label }}</th><td>
+        {% for entry in report.inventory[key] %}
+          <span class="tag">{{ entry.key }} × {{ entry.count }}</span>
+        {% else %}<span class="meta">none observed</span>{% endfor %}
+      </td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+
+  <h2>5. Certificate inventory</h2>
+  {% if report.certificates %}
+  <div class="scroll"><table>
+    <thead><tr><th>Stream</th><th>Pos</th><th>Subject CN</th><th>Issuer CN</th><th>Key</th>
+      <th>Sig hash</th><th>Not after</th><th>Chain</th><th>Hostname</th></tr></thead>
+    <tbody>
+    {% for c in report.certificates %}
+      <tr>
+        <td>{{ c.stream_index }}</td><td>{{ c.chain_position }}</td>
+        <td>{{ c.subject_common_name or "-" }}</td>
+        <td>{{ c.issuer.split(",")[0] if c.issuer else "-" }}</td>
+        <td>{{ c.public_key_algorithm }}{% if c.public_key_size %} {{ c.public_key_size }}-bit{% endif %}</td>
+        <td>{{ c.signature_hash or "-" }}</td>
+        <td>{{ c.not_after or "-" }}{% if c.is_expired %} <strong>(expired)</strong>{% endif %}</td>
+        <td>{{ c.chain_status }}</td><td>{{ c.hostname_match }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="meta">No certificate was passively observable in this capture. See the
+     limitations section - TLS 1.3 encrypts the Certificate message.</p>
+  {% endif %}
+
+  <h2>6. Prioritised findings</h2>
+  {% for f in report.findings %}
+    <div class="finding {{ f.severity }}">
+      <h4><span class="sev sev-{{ f.severity }}">{{ f.severity }}</span>
+          {{ f.title }} <code>{{ f.rule_id }}</code></h4>
+      <p class="meta">confidence {{ f.confidence }} · status {{ f.status }}
+         · category {{ f.category }} · rule v{{ f.rule_version }}
+         {% if f.packet_range and f.packet_range[0] %}
+           · packets {{ f.packet_range[0] }}-{{ f.packet_range[1] }}{% endif %}</p>
+      <p>{{ f.description }}</p>
+      {% if f.evidence %}
+      <p class="meta"><strong>Evidence</strong></p>
+      <ul class="mono">
+        {% for key, value in f.evidence.items() if key != "_matched_conditions" %}
+          <li>{{ key }} = {{ value }}</li>
+        {% endfor %}
+        {% for condition in f.evidence.get("_matched_conditions", []) %}
+          <li>matched: {{ condition }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if f.standards %}
+      <p class="meta"><strong>Standards:</strong>
+        {% for s in f.standards %}<span class="tag">{{ s }}</span>{% endfor %}</p>
+      {% endif %}
+      <p><strong>Remediation.</strong> {{ f.remediation }}</p>
+    </div>
+  {% else %}
+    <p>No findings were produced for this capture.</p>
+  {% endfor %}
+
+  <h2>7. Session-level evidence</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Client → Server</th><th>Proto</th><th>Encryption</th>
+      <th>STARTTLS</th><th>TLS</th><th>Cipher</th><th>Pkts</th><th>Findings</th>
+      <th>Anomaly</th></tr></thead>
+    <tbody>
+    {% for s in report.sessions %}
+      <tr>
+        <td>{{ s.stream_index }}</td>
+        <td class="mono">{{ s.client }} → {{ s.server }}</td>
+        <td>{{ s.protocol }} <span class="meta">({{ s.protocol_evidence }})</span></td>
+        <td>{{ s.encryption_state }}</td>
+        <td>{{ s.starttls_state or "-" }}</td>
+        <td>{{ s.handshake.negotiated_version if s.handshake else "-" }}</td>
+        <td class="mono">{{ s.handshake.negotiated_cipher_suite if s.handshake else "-" }}</td>
+        <td>{{ s.packets }}</td>
+        <td>{{ s.findings | length }}</td>
+        <td>{{ s.anomaly.label if s.anomaly and s.anomaly.label else "-" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+
+  {% for s in report.sessions if s.timeline or s.notes %}
+    {% if loop.first %}<h3>Encryption transitions</h3>{% endif %}
+    <p class="meta"><strong>Stream {{ s.stream_index }}</strong>
+       - {{ s.client }} → {{ s.server }}</p>
+    <ul>
+      {% for e in s.timeline %}
+        <li><code>{{ e.event }}</code> ({{ e.direction }}, packet {{ e.packet_index }},
+            {{ e.encryption }}): {{ e.detail }}</li>
+      {% endfor %}
+      {% for n in s.notes %}<li class="meta">note: {{ n }}</li>{% endfor %}
+    </ul>
+  {% endfor %}
+
+  <h2>8. Anomaly analysis</h2>
+  <div class="note">
+    <p><strong>Status: {{ report.anomaly_analysis.status }}</strong></p>
+    <p>{{ report.anomaly_analysis.detail }}</p>
+    <p class="meta">{{ report.anomaly_analysis.note }}</p>
+    {% if report.anomaly_analysis.status == "completed" %}
+    <p class="meta">Model {{ report.anomaly_analysis.model }} ·
+       seed {{ report.anomaly_analysis.random_seed }} ·
+       contamination {{ report.anomaly_analysis.contamination }} ·
+       feature schema {{ report.anomaly_analysis.feature_schema_version }} ·
+       {{ report.anomaly_analysis.sessions_analyzed }} sessions ×
+       {{ report.anomaly_analysis.features_used }} varying features</p>
+    {% endif %}
+  </div>
+  {% set flagged = report.sessions | selectattr("anomaly") | selectattr("anomaly.label","equalto","anomalous") | list %}
+  {% if flagged %}
+  <h3>Sessions flagged as statistical outliers</h3>
+  {% for s in flagged %}
+    <p><strong>Stream {{ s.stream_index }}</strong> ({{ s.server }}) -
+       score {{ s.anomaly.score }}</p>
+    <ul>
+      {% for c in s.anomaly.contributions %}<li>{{ c.explanation }}</li>{% endfor %}
+    </ul>
+  {% endfor %}
+  {% endif %}
+
+  <h2>9. Recommendations</h2>
+  {% for r in report.recommendations %}
+    <p><span class="sev sev-{{ r.severity }}">{{ r.severity }}</span>
+       <strong>{{ r.title }}</strong> <code>{{ r.rule_id }}</code>
+       <span class="meta">({{ r.affected_sessions }} session(s))</span><br>{{ r.remediation }}</p>
+  {% else %}
+    <p>No remediation actions are required from this capture.</p>
+  {% endfor %}
+
+  <h2>10. Versions</h2>
+  <div class="scroll"><table>
+    {% for key, value in report.versions.items() %}
+      <tr><th>{{ key.replace("_"," ") }}</th><td class="mono">{{ value }}</td></tr>
+    {% endfor %}
+  </table></div>
+
+  <h2>11. Analysis limitations</h2>
+  <ul>{% for item in report.limitations %}<li>{{ item }}</li>{% endfor %}</ul>
+  <ul>{% for item in report.anomaly_analysis.limitations %}<li>{{ item }}</li>{% endfor %}</ul>
+</main>
+</body>
+</html>

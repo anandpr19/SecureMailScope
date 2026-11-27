@@ -1,0 +1,403 @@
+pack: certificates
+version: "2026.01.0"
+effective_date: "2026-01-01"
+description: >
+  X.509 policy for passively observed certificates. No trust store is bundled
+  and no revocation check is performed, so chain findings describe structure
+  only. Baselines: RFC 5280, RFC 6125, NIST SP 800-52 Rev. 2 §3.3 and
+  NIST SP 800-131A Rev. 2.
+
+rules:
+  - id: CERT-EXPIRED
+    title: Certificate has expired
+    description: >
+      The presented certificate's notAfter date is in the past relative to the
+      analysis time. Clients that enforce validity will refuse the connection;
+      clients that do not are accepting an unverifiable identity.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      any:
+        - {field: certificate.leaf.is_expired, op: is_true}
+        - {field: certificate.any_expired, op: is_true}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.subject_common_name, certificate.leaf.is_expired,
+               certificate.leaf.days_until_expiry, certificate.leaf.serial_number,
+               certificate.any_expired]
+    standards: ["RFC 5280 §4.1.2.5", "NIST SP 800-52 Rev. 2 §3.3"]
+    remediation: >
+      Renew and deploy the certificate, then automate renewal (for example with
+      ACME) so expiry cannot recur.
+    tags: [validity]
+
+  - id: CERT-NOT-YET-VALID
+    title: Certificate is not yet valid
+    description: >
+      The certificate's notBefore date is in the future. This usually indicates
+      clock skew on the server or a certificate deployed ahead of its validity
+      window; either way clients enforcing RFC 5280 will reject it.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      any:
+        - {field: certificate.leaf.is_not_yet_valid, op: is_true}
+        - {field: certificate.any_not_yet_valid, op: is_true}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.subject_common_name, certificate.leaf.is_not_yet_valid,
+               certificate.leaf.serial_number]
+    standards: ["RFC 5280 §4.1.2.5"]
+    remediation: >
+      Verify the server clock via NTP and confirm the deployed certificate is
+      the one intended for the current period.
+    tags: [validity]
+
+  - id: CERT-EXPIRING-SOON
+    title: Certificate expires within 30 days
+    description: >
+      The certificate is still valid but close to expiry. Mail delivery
+      typically fails silently when a certificate lapses, so this is worth
+      queueing before it becomes an outage.
+    severity: low
+    confidence: high
+    status: informational
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.is_expired, op: is_false}
+        - {field: certificate.leaf.days_until_expiry, op: lte, value: 30}
+        - {field: certificate.leaf.days_until_expiry, op: gte, value: 0}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.days_until_expiry, certificate.leaf.subject_common_name]
+    standards: ["RFC 5280 §4.1.2.5"]
+    remediation: "Renew the certificate and verify automated renewal is working."
+    tags: [validity, hygiene]
+
+  - id: CERT-WEAK-RSA-KEY
+    title: RSA public key below 2048 bits
+    description: >
+      NIST SP 800-131A Rev. 2 disallows RSA moduli below 2048 bits. A 1024-bit
+      modulus is within reach of well-resourced adversaries, and any recorded
+      session protected by a non-forward-secret suite becomes retrospectively
+      readable once it is factored.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.public_key_algorithm, op: in, value: ["RSA", "DSA"]}
+        - {field: certificate.leaf.public_key_size, op: lt, value: 2048}
+    evidence:
+      required_fields: [certificate.leaf.public_key_size]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.public_key_algorithm, certificate.leaf.public_key_size,
+               certificate.leaf.subject_common_name, certificate.min_key_size]
+    standards: ["NIST SP 800-131A Rev. 2 §3", "NIST SP 800-52 Rev. 2 §3.3.2"]
+    remediation: >
+      Reissue with a 2048-bit (or larger) RSA key, or migrate to ECDSA P-256.
+    tags: [weak_key]
+
+  - id: CERT-WEAK-EC-KEY
+    title: Elliptic-curve public key below 256 bits
+    description: >
+      The certificate uses an elliptic curve providing less than 128-bit
+      security, below the NIST SP 800-131A Rev. 2 minimum.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.public_key_algorithm, op: equals, value: "ECDSA"}
+        - {field: certificate.leaf.public_key_size, op: lt, value: 256}
+    evidence:
+      required_fields: [certificate.leaf.public_key_size]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.public_key_algorithm, certificate.leaf.public_key_size,
+               certificate.leaf.public_key_curve]
+    standards: ["NIST SP 800-131A Rev. 2 §3"]
+    remediation: "Reissue the certificate on P-256 or a stronger curve."
+    tags: [weak_key]
+
+  - id: CERT-WEAK-SIGNATURE-HASH
+    title: Certificate signed with a weak hash algorithm
+    description: >
+      The certificate signature uses MD5 or SHA-1. Both have practical
+      chosen-prefix collision attacks, which allow a forged certificate to
+      carry a legitimate signature.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      any:
+        - {field: certificate.leaf.signature_hash, op: in, value: ["md5", "md2", "md4", "sha1"]}
+        - {field: certificate.weak_signature_hashes, op: length_gte, value: 1}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.signature_algorithm, certificate.leaf.signature_hash,
+               certificate.weak_signature_hashes, certificate.leaf.subject_common_name]
+    standards: ["NIST SP 800-131A Rev. 2 §9", "RFC 5280 §4.1.1.2",
+                "CVE-2005-4900 (SHA-1 collisions)"]
+    remediation: >
+      Reissue every affected certificate with a SHA-256 or stronger signature
+      and remove the weak-hash CA from any local trust list.
+    tags: [weak_signature]
+
+  - id: CERT-SELF-SIGNED
+    title: Self-signed certificate presented
+    description: >
+      The certificate's subject equals its issuer, so no external authority
+      vouches for it. Clients can only trust it after manual pinning, and most
+      mail clients respond by disabling verification entirely.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.self_signed, op: is_true}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.subject, certificate.leaf.issuer,
+               certificate.leaf.self_signed, certificate.leaf.chain_status]
+    standards: ["RFC 5280 §6", "NIST SP 800-52 Rev. 2 §3.3"]
+    remediation: >
+      Replace with a certificate issued by a CA the mail clients already trust,
+      whether public or an internal enterprise CA distributed to endpoints.
+    tags: [trust]
+
+  - id: CERT-HOSTNAME-MISMATCH
+    title: Certificate does not cover the requested hostname
+    description: >
+      The hostname the client requested via SNI is not present in the
+      certificate's subjectAltName entries. Under RFC 6125 a conforming client
+      must reject this connection.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.hostname_match, op: equals, value: "mismatch"}
+    evidence:
+      required_fields: [certificate.leaf.expected_hostname]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.expected_hostname, certificate.leaf.san_dns,
+               certificate.leaf.subject_common_name, certificate.leaf.hostname_match]
+    standards: ["RFC 6125 §6.4", "RFC 5280 §4.2.1.6"]
+    remediation: >
+      Reissue the certificate with a subjectAltName covering every hostname the
+      service is reached by, including any MX target names.
+    tags: [identity]
+
+  - id: CERT-NO-SAN
+    title: Certificate has no subjectAltName extension
+    description: >
+      Identity can only be checked against the deprecated subject CN. RFC 6125
+      §6.4.4 deprecates CN-based matching and modern clients reject
+      certificates without a SAN outright.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.san_dns_count, op: equals, value: 0}
+        - {field: certificate.leaf.parse_status, op: equals, value: "parsed"}
+        - {field: certificate.leaf.basic_constraints_ca, op: not_equals, value: true}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.san_dns_count, certificate.leaf.subject_common_name]
+    standards: ["RFC 6125 §6.4.4", "CA/Browser Forum Baseline Requirements §7.1.4.2"]
+    remediation: "Reissue with an explicit subjectAltName list."
+    tags: [identity]
+
+  - id: CERT-CHAIN-INCOMPLETE
+    title: Certificate chain is incomplete or unverifiable
+    description: >
+      The presented chain does not reach a self-signed root, or the issuer of a
+      certificate is absent. Because no trust anchors are bundled in this tool,
+      the chain is reported as structurally incomplete rather than untrusted -
+      clients with the right intermediates cached may still succeed.
+    severity: medium
+    confidence: medium
+    status: suspicious
+    category: certificate
+    match:
+      any:
+        - {field: certificate.leaf.chain_status, op: equals, value: "incomplete"}
+        - {field: certificate.chain_statuses, op: contains, value: "broken"}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.chain_length, certificate.chain_statuses,
+               certificate.leaf.chain_status, certificate.leaf.issuer]
+    standards: ["RFC 5280 §6.1", "RFC 8446 §4.4.2"]
+    remediation: >
+      Configure the server to send the full chain: leaf first, then every
+      intermediate up to (but excluding) the root.
+    tags: [trust, incomplete_evidence]
+
+  - id: CERT-CHAIN-SIGNATURE-MISMATCH
+    title: Certificate chain signature does not verify
+    description: >
+      A certificate in the presented chain is not actually signed by the next
+      certificate offered as its issuer. This is a malformed or tampered chain.
+    severity: high
+    confidence: medium
+    status: suspicious
+    category: certificate
+    match:
+      all:
+        - {field: certificate.chain_statuses, op: contains, value: "signature_mismatch"}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.chain_statuses, certificate.chain_length]
+    standards: ["RFC 5280 §6.1"]
+    remediation: >
+      Rebuild the certificate bundle from the CA-issued files; do not hand-edit
+      chain PEM files.
+    tags: [trust, tamper]
+
+  - id: CERT-UNPARSABLE
+    title: Certificate could not be parsed
+    description: >
+      A certificate in the presented chain is not valid DER-encoded X.509. This
+      may be truncation in the capture or a genuinely malformed certificate.
+    severity: medium
+    confidence: medium
+    status: suspicious
+    category: certificate
+    match:
+      all:
+        - {field: certificate.unparsable_count, op: gte, value: 1}
+    evidence:
+      required_fields: [certificate.present]
+      fields: [certificate.unparsable_count, certificate.chain_length,
+               certificate.leaf.parse_status]
+    standards: ["RFC 5280 §4"]
+    remediation: >
+      Re-capture the session to rule out truncation, then validate the deployed
+      certificate file with `openssl x509 -noout -text`.
+    tags: [incomplete_evidence]
+
+  - id: CERT-CA-USED-AS-LEAF
+    title: CA certificate presented as the end-entity certificate
+    description: >
+      The leaf certificate asserts basicConstraints CA:TRUE. Using a CA
+      certificate to terminate TLS means its key is exposed on the mail server
+      and can issue certificates for any name.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.basic_constraints_ca, op: is_true}
+        - {field: certificate.chain_length, op: equals, value: 1}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.basic_constraints_ca, certificate.leaf.key_usage,
+               certificate.leaf.subject]
+    standards: ["RFC 5280 §4.2.1.9"]
+    remediation: >
+      Issue a dedicated end-entity certificate with CA:FALSE and keep the CA
+      key offline.
+    tags: [trust, key_management]
+
+  - id: CERT-MISSING-KEY-USAGE
+    title: Certificate has no keyUsage extension
+    description: >
+      Without keyUsage the certificate places no constraint on how its key may
+      be used, which RFC 5280 recommends against for end-entity certificates.
+    severity: low
+    confidence: high
+    status: informational
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.has_key_usage, op: is_false}
+        - {field: certificate.leaf.parse_status, op: equals, value: "parsed"}
+    evidence:
+      required_fields: [certificate.present]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.key_usage, certificate.leaf.extended_key_usage]
+    standards: ["RFC 5280 §4.2.1.3"]
+    remediation: >
+      Reissue with keyUsage (digitalSignature, keyEncipherment) and
+      extendedKeyUsage (serverAuth).
+    tags: [hygiene]
+
+  - id: CERT-EXCESSIVE-VALIDITY
+    title: Certificate validity period exceeds 398 days
+    description: >
+      Long validity windows extend the damage window of an undetected key
+      compromise. Public CAs have been limited to 398 days since 2020.
+    severity: low
+    confidence: high
+    status: informational
+    category: certificate
+    match:
+      all:
+        - {field: certificate.leaf.validity_days, op: gt, value: 398}
+    evidence:
+      required_fields: [certificate.leaf.validity_days]
+      required_availability:
+        tls.certificates: [observable]
+      fields: [certificate.leaf.validity_days, certificate.leaf.subject_common_name]
+    standards: ["CA/Browser Forum Baseline Requirements §6.3.2"]
+    remediation: "Shorten the validity period and automate renewal."
+    tags: [hygiene]
+
+  - id: CERT-NOT-OBSERVABLE-TLS13
+    title: Certificate details not observable (TLS 1.3)
+    description: >
+      TLS 1.3 encrypts the server Certificate message under handshake keys.
+      Certificate posture cannot be assessed from a passive capture without key
+      material. This is a limitation of the observation method, not a defect in
+      the server.
+    severity: info
+    confidence: high
+    status: informational
+    category: certificate
+    match:
+      all:
+        - {field: tls.certificate_visibility, op: equals, value: "requires_keylog"}
+    evidence:
+      required_fields: [tls.present]
+      fields: [tls.negotiated_version, tls.certificate_visibility, tls.sni]
+    standards: ["RFC 8446 §4.4.2"]
+    remediation: >
+      To assess certificates on TLS 1.3 links, query the endpoint directly
+      (`openssl s_client -starttls smtp`) or perform an authorised active scan.
+      Passive analysis alone cannot answer this.
+    tags: [limitation, no_action]

@@ -1,0 +1,136 @@
+pack: authentication
+version: "2026.01.0"
+effective_date: "2026-01-01"
+description: >
+  Credential-exposure policy. Analysis records only that an authentication
+  attempt happened and which mechanism was named; the credential material
+  itself is redacted at parse time and never stored.
+
+rules:
+  - id: AUTH-CLEARTEXT-CREDENTIALS
+    title: Authentication performed before any encryption
+    description: >
+      An authentication command was issued on an unencrypted channel. Any
+      credential carried in it is exposed to every device on the path and must
+      be treated as compromised. The credential value itself was redacted
+      before storage and is not retained by this tool.
+    severity: critical
+    confidence: high
+    status: confirmed
+    category: authentication
+    match:
+      all:
+        - {field: session.cleartext_auth_observed, op: is_true}
+        - {field: session.encryption_state, op: in,
+           value: ["cleartext", "starttls_failed_cleartext", "unknown"]}
+    evidence:
+      required_fields: [session.cleartext_auth_observed]
+      fields: [session.protocol, session.encryption_state,
+               session.indicators.cleartext_auth_mechanisms,
+               session.indicators.cleartext_auth_reusable,
+               session.server_ip, session.server_port, session.client_ip]
+    standards: ["RFC 8314 §4.1", "RFC 4954 §4", "RFC 2595 §4",
+                "NIST SP 800-52 Rev. 2 §3.1"]
+    remediation: >
+      Treat every credential seen on this path as compromised and force a
+      reset. Configure the server to reject AUTH/LOGIN/PASS before TLS
+      (Postfix `smtpd_tls_auth_only = yes`; Dovecot `disable_plaintext_auth = yes`)
+      and move clients to implicit TLS.
+    tags: [credential_exposure, cleartext]
+
+  - id: AUTH-REUSABLE-SECRET-CLEARTEXT
+    title: Reusable password mechanism used without encryption
+    description: >
+      The mechanism named (PLAIN, LOGIN, USER/PASS or EXTERNAL) transmits a
+      reusable secret rather than a challenge response, so a single observation
+      yields a credential valid for future logins.
+    severity: critical
+    confidence: high
+    status: confirmed
+    category: authentication
+    match:
+      all:
+        - {field: session.cleartext_auth_observed, op: is_true}
+        - {field: session.indicators.cleartext_auth_reusable, op: is_true}
+        - {field: session.encryption_state, op: not_in,
+           value: ["implicit_tls", "starttls_upgraded"]}
+    evidence:
+      required_fields: [session.cleartext_auth_observed]
+      fields: [session.indicators.cleartext_auth_mechanisms,
+               session.indicators.cleartext_auth_reusable, session.protocol,
+               session.encryption_state]
+    standards: ["RFC 4616 §2", "RFC 8314 §4.1"]
+    remediation: >
+      Rotate affected credentials, then require TLS before AUTH and prefer
+      OAuth 2.0 / SASL XOAUTH2 where the client supports it.
+    tags: [credential_exposure]
+
+  - id: AUTH-PLAINTEXT-MECHANISM-ADVERTISED-CLEARTEXT
+    title: Server advertises plaintext AUTH on an unencrypted channel
+    description: >
+      The server offered PLAIN or LOGIN before any TLS upgrade. RFC 4954 §4
+      requires that a server not advertise plaintext mechanisms until a
+      confidentiality layer is active.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: authentication
+    match:
+      all:
+        - {field: session.encryption_state, op: in,
+           value: ["cleartext", "starttls_failed_cleartext"]}
+        - {field: session.auth_mechanisms, op: any_matches, value: "^(AUTH=)?(PLAIN|LOGIN)$"}
+    evidence:
+      required_fields: [session.auth_mechanisms]
+      fields: [session.auth_mechanisms, session.encryption_state, session.protocol,
+               session.capabilities]
+    standards: ["RFC 4954 §4", "RFC 2595 §2.2"]
+    remediation: >
+      Suppress plaintext SASL mechanisms until STARTTLS has completed
+      (Postfix `smtpd_tls_auth_only = yes`; Dovecot `disable_plaintext_auth = yes`).
+    tags: [configuration]
+
+  - id: AUTH-POP3-APOP-ONLY-PROTECTION
+    title: POP3 APOP challenge used in place of transport encryption
+    description: >
+      APOP protects the password with an MD5 digest but leaves the mailbox
+      contents and all commands in cleartext, and MD5 is no longer an
+      acceptable primitive.
+    severity: medium
+    confidence: medium
+    status: confirmed
+    category: authentication
+    match:
+      all:
+        - {field: session.protocol, op: equals, value: "pop3"}
+        - {field: session.indicators.apop_challenge_offered, op: is_true}
+        - {field: session.encryption_state, op: equals, value: "cleartext"}
+    evidence:
+      required_fields: [session.protocol]
+      fields: [session.indicators.apop_challenge_offered, session.encryption_state]
+    standards: ["RFC 1939 §7", "NIST SP 800-131A Rev. 2 §9"]
+    remediation: "Move POP3 clients to port 995 (implicit TLS) or require STLS."
+    tags: [legacy_auth]
+
+  - id: AUTH-NO-LOGINDISABLED-IMAP
+    title: IMAP server does not assert LOGINDISABLED before TLS
+    description: >
+      RFC 3501 requires an IMAP server that does not permit cleartext login to
+      advertise LOGINDISABLED. Its absence on an unencrypted connection tells
+      clients that plaintext LOGIN is acceptable.
+    severity: low
+    confidence: medium
+    status: confirmed
+    category: authentication
+    match:
+      all:
+        - {field: session.protocol, op: equals, value: "imap"}
+        - {field: session.encryption_state, op: equals, value: "cleartext"}
+        - {field: session.capabilities, op: length_gte, value: 1}
+        - {field: session.indicators.logindisabled, op: not_exists}
+    evidence:
+      required_fields: [session.capabilities]
+      fields: [session.capabilities, session.encryption_state]
+    standards: ["RFC 3501 §6.2.3", "RFC 2595 §3"]
+    remediation: "Set `disable_plaintext_auth = yes` so Dovecot advertises LOGINDISABLED."
+    tags: [configuration]

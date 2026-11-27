@@ -1,0 +1,159 @@
+pack: tls_versions
+version: "2026.01.0"
+effective_date: "2026-01-01"
+description: >
+  Protocol-version policy. Baselines: RFC 8996 deprecates TLS 1.0/1.1,
+  RFC 7568 deprecates SSL 3.0, RFC 6176 prohibits SSL 2.0, and NIST SP 800-52
+  Rev. 2 requires TLS 1.2 as a minimum with TLS 1.3 recommended.
+
+rules:
+  - id: TLS-VER-SSL2-NEGOTIATED
+    title: SSL 2.0 in use
+    description: >
+      SSL 2.0 was prohibited by RFC 6176. It has no handshake integrity
+      protection, uses the same key for encryption and authentication, and is
+      trivially downgraded. Any observation of it indicates an unmaintained
+      service.
+    severity: critical
+    confidence: high
+    status: confirmed
+    category: tls_version
+    match:
+      any:
+        - {field: tls.negotiated_version, op: equals, value: "SSL2.0"}
+        - {field: tls.offered_versions, op: contains, value: "SSL2.0"}
+        - {field: tls.sslv2_client_hello, op: is_true}
+    evidence:
+      required_fields: [tls.present]
+      fields: [tls.negotiated_version, tls.offered_versions, tls.sslv2_client_hello,
+               tls.client_max_version]
+    standards: ["RFC 6176", "NIST SP 800-52 Rev. 2 §3.1"]
+    remediation: >
+      Disable SSL 2.0 in the mail server TLS configuration and confirm the
+      underlying TLS library still supports it only when explicitly compiled in.
+      Restrict the minimum protocol version to TLS 1.2.
+    tags: [deprecated_protocol]
+
+  - id: TLS-VER-SSL3-NEGOTIATED
+    title: SSL 3.0 negotiated
+    description: >
+      SSL 3.0 was deprecated by RFC 7568 and is vulnerable to the POODLE
+      padding-oracle attack against CBC suites. Traffic protected by it should
+      be treated as recoverable by an active on-path attacker.
+    severity: critical
+    confidence: high
+    status: confirmed
+    category: tls_version
+    match:
+      all:
+        - {field: tls.negotiated_version, op: equals, value: "SSL3.0"}
+    evidence:
+      required_fields: [tls.negotiated_version]
+      required_availability:
+        tls.negotiated_version: [observable]
+      fields: [tls.negotiated_version, tls.version_source, tls.negotiated_cipher_suite,
+               tls.offered_versions]
+    standards: ["RFC 7568", "NIST SP 800-52 Rev. 2 §3.1", "CVE-2014-3566 (POODLE)"]
+    remediation: >
+      Remove SSLv3 from the server protocol list (for example `smtpd_tls_protocols`
+      in Postfix or `ssl_min_protocol` in Dovecot) and set a TLS 1.2 minimum.
+    tags: [deprecated_protocol, poodle]
+
+  - id: TLS-VER-DEPRECATED-NEGOTIATED
+    title: Deprecated TLS version negotiated (TLS 1.0 / 1.1)
+    description: >
+      RFC 8996 deprecates TLS 1.0 and TLS 1.1. Both rely on MD5/SHA-1 in the
+      PRF and cannot negotiate modern AEAD suites, leaving the session exposed
+      to downgrade and CBC-oriented attacks.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: tls_version
+    match:
+      any:
+        - {field: tls.negotiated_version, op: equals, value: "TLS1.0"}
+        - {field: tls.negotiated_version, op: equals, value: "TLS1.1"}
+    evidence:
+      required_fields: [tls.negotiated_version]
+      required_availability:
+        tls.negotiated_version: [observable]
+      fields: [tls.negotiated_version, tls.version_source, tls.offered_versions,
+               tls.negotiated_cipher_suite, session.server_port]
+    standards: ["RFC 8996", "NIST SP 800-52 Rev. 2 §3.1"]
+    remediation: >
+      Configure the mail service to require TLS 1.2 or higher. Verify client
+      compatibility first; legacy MUAs that cannot reach TLS 1.2 should be
+      migrated rather than accommodated.
+    tags: [deprecated_protocol]
+
+  - id: TLS-VER-DEPRECATED-OFFERED
+    title: Deprecated TLS versions still offered by the client
+    description: >
+      The client advertised SSL 3.0, TLS 1.0 or TLS 1.1 in its ClientHello.
+      Even when a modern version is ultimately negotiated, advertising legacy
+      versions widens the surface for downgrade attacks.
+    severity: low
+    confidence: high
+    status: informational
+    category: tls_version
+    match:
+      all:
+        - {field: tls.offered_versions, op: contains_any,
+           value: ["SSL3.0", "TLS1.0", "TLS1.1"]}
+        - {field: tls.negotiated_version, op: not_in, value: ["SSL3.0", "TLS1.0", "TLS1.1"]}
+    evidence:
+      required_fields: [tls.offered_versions]
+      fields: [tls.offered_versions, tls.negotiated_version, tls.client_max_version]
+    standards: ["RFC 8996 §4"]
+    remediation: >
+      Restrict the client's minimum protocol version to TLS 1.2 so deprecated
+      versions are never advertised.
+    tags: [hygiene]
+
+  - id: TLS-VER-BELOW-NIST-MINIMUM
+    title: Negotiated version is below the NIST SP 800-52 Rev. 2 minimum
+    description: >
+      NIST SP 800-52 Rev. 2 requires TLS 1.2 as the minimum supported version
+      for government systems and recommends TLS 1.3. The negotiated version is
+      below that baseline.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: tls_version
+    match:
+      all:
+        - {field: tls.negotiated_version_rank, op: gte, value: 0}
+        - {field: tls.negotiated_version_rank, op: lt, value: 4}
+    evidence:
+      required_fields: [tls.negotiated_version]
+      required_availability:
+        tls.negotiated_version: [observable]
+      fields: [tls.negotiated_version, tls.negotiated_version_rank]
+    standards: ["NIST SP 800-52 Rev. 2 §3.1"]
+    remediation: >
+      Set the minimum negotiated version to TLS 1.2 and enable TLS 1.3 where
+      the server software supports it.
+    tags: [baseline]
+
+  - id: TLS-VER-NO-TLS13-SUPPORT
+    title: TLS 1.3 not offered by the client
+    description: >
+      The ClientHello did not advertise TLS 1.3. TLS 1.3 removes static RSA key
+      exchange, all CBC suites and renegotiation, and is recommended by
+      NIST SP 800-52 Rev. 2.
+    severity: info
+    confidence: high
+    status: informational
+    category: tls_version
+    match:
+      all:
+        - {field: tls.client_hello_seen, op: is_true}
+        - {field: tls.offered_versions, op: not_contains, value: "TLS1.3"}
+    evidence:
+      required_fields: [tls.offered_versions]
+      fields: [tls.offered_versions, tls.client_max_version, tls.negotiated_version]
+    standards: ["RFC 8446", "NIST SP 800-52 Rev. 2 §3.1"]
+    remediation: >
+      Upgrade the client TLS library so TLS 1.3 is advertised, and enable it on
+      the server.
+    tags: [hygiene]

@@ -1,0 +1,243 @@
+pack: negotiation
+version: "2026.01.0"
+effective_date: "2026-01-01"
+description: >
+  Handshake-outcome and evidence-quality policy: alerts, downgrade indicators,
+  and honest reporting of what the capture could not establish.
+
+rules:
+  - id: NEG-FATAL-ALERT
+    title: TLS handshake terminated by a fatal alert
+    description: >
+      The handshake ended with a fatal alert, so no encrypted channel was
+      established. Depending on the alert this is a configuration mismatch, a
+      certificate rejection, or a refused downgrade.
+    severity: medium
+    confidence: high
+    status: confirmed
+    category: negotiation
+    match:
+      all:
+        - {field: tls.fatal_alert, op: is_true}
+    evidence:
+      required_fields: [tls.alerts]
+      fields: [tls.alerts, tls.alert_descriptions, tls.negotiated_version,
+               tls.offered_cipher_count, session.termination]
+    standards: ["RFC 8446 §6.2", "RFC 5246 §7.2"]
+    remediation: >
+      Correlate the alert description with the server log. `handshake_failure`
+      usually means no mutually acceptable cipher or version;
+      `protocol_version` means the client offered only versions the server has
+      disabled.
+    tags: [handshake_failure]
+
+  - id: NEG-CERTIFICATE-ALERT
+    title: Peer rejected the presented certificate
+    description: >
+      A certificate-related alert (expired, revoked, unknown CA, bad
+      certificate) ended the handshake. The client actively refused the
+      server's identity.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: negotiation
+    match:
+      all:
+        - {field: tls.alert_descriptions, op: contains_any,
+           value: ["certificate_expired", "certificate_revoked", "unknown_ca",
+                   "bad_certificate", "certificate_unknown", "unsupported_certificate"]}
+    evidence:
+      required_fields: [tls.alerts]
+      fields: [tls.alert_descriptions, tls.certificate_visibility, tls.sni]
+    standards: ["RFC 8446 §6.2", "RFC 5280 §6"]
+    remediation: >
+      Fix the certificate condition named by the alert, then confirm the client
+      trust store contains the issuing CA.
+    tags: [handshake_failure, trust]
+
+  - id: NEG-INAPPROPRIATE-FALLBACK
+    title: Downgrade attempt signalled by the server
+    description: >
+      The server returned `inappropriate_fallback`, meaning the client sent
+      TLS_FALLBACK_SCSV while offering a version below its best. That is the
+      documented signature of a downgrade attempt on the path.
+    severity: high
+    confidence: high
+    status: confirmed
+    category: negotiation
+    match:
+      all:
+        - {field: tls.alert_descriptions, op: contains, value: "inappropriate_fallback"}
+    evidence:
+      required_fields: [tls.alerts]
+      fields: [tls.alert_descriptions, tls.offered_versions, tls.client_max_version]
+    standards: ["RFC 7507 §3"]
+    remediation: >
+      Investigate the path between client and server for a device forcing
+      protocol downgrade.
+    tags: [downgrade, mitm]
+
+  - id: NEG-VERSION-DOWNGRADE-SELECTED
+    title: Server selected a lower version than the client offered
+    description: >
+      The client advertised a higher TLS version than the server chose. This is
+      normal when the server genuinely lacks support, but it is also what a
+      downgrade attack looks like, so it is reported as suspicious rather than
+      confirmed.
+    severity: medium
+    confidence: low
+    status: suspicious
+    category: negotiation
+    match:
+      all:
+        - {field: tls.negotiated_version_rank, op: gte, value: 0}
+        - {field: tls.offered_versions, op: contains, value: "TLS1.3"}
+        - {field: tls.negotiated_version_rank, op: lt, value: 5}
+    evidence:
+      required_fields: [tls.negotiated_version]
+      required_availability:
+        tls.negotiated_version: [observable]
+      fields: [tls.offered_versions, tls.negotiated_version, tls.version_source,
+               tls.client_max_version]
+    standards: ["RFC 8446 §4.1.3", "RFC 7507"]
+    remediation: >
+      Confirm from the server configuration that the lower version was the
+      server's own choice. Enable TLS 1.3 so the negotiation has no reason to
+      fall back.
+    tags: [downgrade, inconclusive]
+
+  - id: NEG-NO-RENEGOTIATION-INFO
+    title: Secure renegotiation extension absent
+    description: >
+      Neither peer signalled RFC 5746 secure renegotiation. On TLS 1.2 and
+      below this leaves the session open to renegotiation-prefix injection.
+    severity: low
+    confidence: medium
+    status: confirmed
+    category: negotiation
+    match:
+      all:
+        - {field: tls.server_hello_seen, op: is_true}
+        - {field: tls.negotiated_version, op: in, value: ["SSL3.0", "TLS1.0", "TLS1.1", "TLS1.2"]}
+        - {field: tls.renegotiation_info, op: not_exists}
+    evidence:
+      required_fields: [tls.negotiated_version]
+      fields: [tls.renegotiation_info, tls.negotiated_version]
+    standards: ["RFC 5746 §5", "CVE-2009-3555"]
+    remediation: "Upgrade the TLS library so RFC 5746 renegotiation_info is always sent."
+    tags: [hygiene]
+
+  - id: NEG-STREAM-GAPS
+    title: Capture has stream gaps affecting analysis
+    description: >
+      Bytes are missing from the reconstructed stream, so part of the
+      conversation was never observed. Findings for this session are based on
+      incomplete evidence and absence of a finding does not mean absence of a
+      problem.
+    severity: info
+    confidence: high
+    status: informational
+    category: evidence_quality
+    match:
+      all:
+        - {field: session.gap_count, op: gte, value: 1}
+    evidence:
+      required_fields: [session.gap_count]
+      fields: [session.gap_count, session.missing_bytes, session.retransmission_count,
+               session.out_of_order_count, session.packet_count]
+    standards: ["Internal evidence-quality policy"]
+    remediation: >
+      Re-capture with a larger kernel buffer and a full snap length
+      (`-s 0 -B 64`) to eliminate drops.
+    tags: [evidence_quality, limitation]
+
+  - id: NEG-INCOMPLETE-TCP-HANDSHAKE
+    title: Session captured without its TCP handshake
+    description: >
+      No SYN/SYN-ACK was observed, so the capture began mid-conversation.
+      Earlier negotiation - including any STARTTLS exchange - is outside the
+      capture and cannot be assessed.
+    severity: info
+    confidence: high
+    status: informational
+    category: evidence_quality
+    match:
+      all:
+        - {field: session.complete_handshake, op: is_false}
+    evidence:
+      required_fields: [session.complete_handshake]
+      fields: [session.complete_handshake, session.termination, session.packet_count,
+               session.starttls_state]
+    standards: ["Internal evidence-quality policy"]
+    remediation: "Start the capture before the client connects."
+    tags: [evidence_quality, limitation]
+
+  - id: NEG-ABNORMAL-TERMINATION
+    title: Session terminated by RST
+    description: >
+      The connection was reset rather than closed with FIN. After a failed TLS
+      handshake this is expected; otherwise it can indicate an on-path device
+      tearing the connection down.
+    severity: low
+    confidence: medium
+    status: informational
+    category: negotiation
+    match:
+      all:
+        - {field: session.termination, op: equals, value: "rst"}
+    evidence:
+      required_fields: [session.termination]
+      fields: [session.termination, tls.fatal_alert, session.encryption_state,
+               session.packet_count]
+    standards: ["RFC 9293 §3.5"]
+    remediation: >
+      Correlate with the server log. Repeated resets at a consistent point in
+      the conversation warrant a path investigation.
+    tags: [evidence_quality]
+
+  - id: NEG-UNKNOWN-PROTOCOL
+    title: Session could not be attributed to an email protocol
+    description: >
+      Neither behaviour nor port identified this TCP session as SMTP, IMAP or
+      POP3. It is reported for completeness and is not assessed against the
+      email cryptography policy.
+    severity: info
+    confidence: high
+    status: informational
+    category: evidence_quality
+    match:
+      all:
+        - {field: session.protocol, op: equals, value: "unknown"}
+    evidence:
+      required_fields: [session.protocol]
+      fields: [session.server_port, session.protocol_evidence,
+               session.indicators.protocol_scores, session.bytes_client_to_server]
+    standards: ["Internal evidence-quality policy"]
+    remediation: "No action. Confirm the port is expected on this segment."
+    tags: [evidence_quality, no_action]
+
+  - id: NEG-PROTOCOL-PORT-MISMATCH
+    title: Email protocol observed on a non-standard port
+    description: >
+      Protocol behaviour identifies this as an email service on a port not
+      registered for it. Port-based security controls and monitoring will miss
+      this traffic.
+    severity: low
+    confidence: high
+    status: confirmed
+    category: negotiation
+    match:
+      all:
+        - {field: session.protocol, op: in, value: ["smtp", "imap", "pop3"]}
+        - {field: session.protocol_evidence, op: equals, value: "payload"}
+        - {field: session.server_port, op: not_in,
+           value: [25, 110, 143, 465, 587, 993, 995, 2525]}
+    evidence:
+      required_fields: [session.protocol]
+      fields: [session.protocol, session.server_port, session.protocol_evidence,
+               session.protocol_confidence, session.indicators.behavioural_reasons]
+    standards: ["Internal detection policy"]
+    remediation: >
+      Confirm the service is authorised on this port and extend firewall and
+      monitoring policy to cover it.
+    tags: [visibility, shadow_it]
