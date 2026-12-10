@@ -55,6 +55,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         detail = body.error.detail ?? null;
       }
     } catch {
+      if (response.status >= 500) {
+        code = "backend_unreachable";
+        message = "Backend API is unreachable on port 8000";
+        detail = "Start the backend server with: .venv\\Scripts\\python scripts\\dev_backend.py";
+      }
     }
     throw new ApiError(response.status, code, message, detail);
   }
